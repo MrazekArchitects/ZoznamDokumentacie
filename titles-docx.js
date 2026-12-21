@@ -1,4 +1,4 @@
-/* Document cover pages (D): a multi-profession object index and two pages per profession. Based on the supplied PSP T Word master.
+/* Project + A/B/C cover pages, then the original D object/profession covers. Based on the supplied Word masters.
    No information is stored or mutated in the project: the export is generated from a JSON snapshot. */
 (function(){
 'use strict';
@@ -43,7 +43,11 @@ function paragraph(value,opt={}){
  const keep=opt.keepNext?'<w:keepNext/>':'';
  let content='',tabs='',align=opt.align||'center';
  const style=opt.style?'<w:pStyle w:val="'+opt.style+'"/>':'';
- if(opt.profRow){
+ if(opt.indentedList){
+  tabs='<w:tabs><w:tab w:val="left" w:pos="3685"/><w:tab w:val="left" w:pos="4252"/></w:tabs>'; // A–C reference: 6.5 / 7.5 cm.
+  content='<w:r><w:tab/></w:r><w:r>'+rPr+'<w:t>'+esc(value)+'</w:t></w:r>';
+  align='left';
+ }else if(opt.profRow){
   // Profession list: code 4.5 cm, name 6.0 cm from the text margin.
   tabs='<w:tabs><w:tab w:val="left" w:pos="2551"/><w:tab w:val="left" w:pos="3402"/></w:tabs>';
   const [code,name]=value;
@@ -107,7 +111,59 @@ function titlePageTabs(rows){
  const shift=requestedShift;
  return {codeTab:4.5-shift,nameTab:8.5-shift,remainingOverflow:Math.max(0,requestedShift-shift)};
 }
+// Slovak personal name: prefix + given name + surname, then COMMA + space + post-nominal title.
+// This helper applies to the two new general-designer cover signatures only.
+function fullPersonName(person={}){
+ const p=person&&typeof person==='object'?person:{};
+ const base=[p.akademicky_titul_pred_menom,p.meno,p.priezvisko].map(str).filter(Boolean).join(' ');
+ const suffix=str(p.akademicky_titul_za_menom).replace(/^[,\s]+/,'');
+ return suffix?(base?base+', '+suffix:suffix):base;
+}
+// General designer is read from the same osoby.json already managed by the app.
+// A company name and an authorised contact are DIFFERENT values.
+function generalDesigner(personsIndex={}){
+ const persons=Array.isArray(personsIndex)?personsIndex:Array.isArray(personsIndex?.osoby)?personsIndex.osoby:[];
+ const norm=x=>str(x).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+ const gp=persons.find(p=>['generalny_projektant','generalny projektant'].includes(norm(p?.typ_osoby||p?.kategoria_kod||p?.kategoria_nazov)));
+ if(!gp)return {name:'',contact:''};
+ const io=gp.udaje_osoby||gp.udaje_osoba||{};
+ const company=str(gp.udaje_subjektu?.obchodne_meno||gp.udaje_subjekt?.obchodne_meno||gp.obchodne_meno);
+ const personal=fullPersonName(io);
+ const linked=gp.kontaktna_osoba||gp.zodpovedna_osoba||gp.kontaktna_osoba_generálneho_projektanta||{};
+ const linkedName=typeof linked==='string'?str(linked):fullPersonName(linked);
+ return {name:company||personal,contact:company?(linkedName||personal):linkedName};
+}
+function generalSignature(general,id,stamp=false){
+ // The right stop is 18.0 cm relative to the 2 cm left text margin (1 cm right margin).
+ const font='<w:rPr><w:rFonts w:ascii="Segoe UI Light" w:hAnsi="Segoe UI Light" w:cs="Segoe UI Light"/><w:sz w:val="24"/></w:rPr>';
+ const tabs='<w:tabs><w:tab w:val="right" w:pos="10206"/></w:tabs>';
+ const sp='<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>';
+ let content='<w:r>'+font+'<w:t>Generálny projektant:</w:t></w:r><w:r><w:tab/></w:r><w:r>'+font+'<w:t>'+esc(general.name)+'</w:t></w:r>';
+ if(stamp)content+=stampAnchor(id);
+ let result='<w:p><w:pPr>'+tabs+sp+'<w:jc w:val="left"/></w:pPr>'+content+'</w:p>';
+ // A separate ordinary, editable right-aligned name paragraph.
+ if(general.contact)result+='<w:p><w:pPr>'+tabs+sp+'<w:jc w:val="left"/></w:pPr><w:r><w:tab/></w:r><w:r>'+font+'<w:t>'+esc(general.contact)+'</w:t></w:r></w:p>';
+ return result;
+}
+function coverBody(meta,identity,general,page,id){
+ // Fixed, editable Enter paragraphs. Do not modify the layout logic of D covers.
+ const abc=page.kind==='abc';
+ let out=blankLines(1);
+ out+=paragraph(identity.name||str(meta.stavebnik_meno),{semibold:true,fontSize:14});
+ out+=paragraph(identity.address||str(meta.stavebnik_adresa),{fontSize:12});
+ out+=blankLines(abc?17:19);
+ out+=paragraph(str(meta.nazov_projektu),{semibold:true,fontSize:24,keepNext:true});
+ out+=paragraph(str(meta.stupen_dokumentacie_nazov||meta.stupen_dokumentacie_kod).toLocaleUpperCase('sk-SK'),{fontSize:14,regular:true,keepNext:true});
+ if(abc){
+  out+=blankLines(1);
+  for(const name of ['A. Zoznam dokumentácie','B. Súhrnná správa','C. Situačné výkresy'])out+=paragraph(name,{fontSize:13,regular:true,align:'left',after:65,indentedList:true});
+ }
+ out+=blankLines(abc?16:19);
+ out+=generalSignature(general,id,true);
+ return out;
+}
 function pageBody(meta,identity,page,id){
+ if(page.kind==='project'||page.kind==='abc')return coverBody(meta,identity,page.general,page,id);
  const sheet=page.sheet,professionPage=page.kind!=='object', rows=page.kind==='first'?(page.profession.first?[page.profession.first]:[]):page.kind==='profession'?page.profession.rows:[];
  const tabStops=titlePageTabs(rows);
  const nameRoom=18-tabStops.nameTab-0.15;
@@ -160,16 +216,17 @@ function sectionXml(source){
  const kind=root.getElementsByTagNameNS(W,'type')[0];if(kind)kind.setAttributeNS(W,'w:val','nextPage');
  return new XMLSerializer().serializeToString(root).replace(/ xmlns=""/g,'');
 }
-async function create(data={},identity={}){
+async function create(data={},identity={},personsIndex={}){
  if(typeof JSZip==='undefined')throw new Error('JSZip nie je dostupný.');
  const master=window.ZOZNAM_TITLES_TEMPLATE_BASE64;if(!master)throw new Error('Šablóna Titulky nie je dostupná.');
- const sheets=groups(data);if(!sheets.length)throw new Error('V časti D nie je žiadny stavebný objekt.');
+ const sheets=groups(data);
  const z=await JSZip.loadAsync(master,{base64:true});
  const xml=await z.file('word/document.xml').async('string');
  const parsed=new DOMParser().parseFromString(xml,'application/xml');
  const sec=parsed.getElementsByTagNameNS(W,'sectPr');if(sec.length!==1)throw new Error('Neplatná štruktúra šablóny titulných strán.');
  const originalSec=new XMLSerializer().serializeToString(sec[0]);
- const pages=[];
+ const general=generalDesigner(personsIndex);
+ const pages=[{kind:'project',general},{kind:'abc',general}];
  for(const sheet of sheets){
   // Only an object containing multiple professions gets the additional overview.
   if(sheet.professions.length>1)pages.push({sheet,kind:'object',signer:'',overview:true});
@@ -206,5 +263,5 @@ async function create(data={},identity={}){
  }
  await window.ZDNormalizeNoBold(z); return z.generateAsync({type:'blob',mimeType:MIME,compression:'DEFLATE',compressionOptions:{level:6}});
 }
-window.ZoznamTitlesDocx={create,_test:{groups,documentCode,pageBody,titlePageTabs,widthCm}};
+window.ZoznamTitlesDocx={create,_test:{groups,documentCode,pageBody,titlePageTabs,widthCm,generalDesigner,coverBody,fullPersonName}};
 })();
