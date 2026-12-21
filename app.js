@@ -1796,7 +1796,7 @@ async function exportDocumentTitles(){
   const name=builder.typ_subjektu_kod!=='S'?String(builder.obchodne_meno||'').trim():[builder.akademicky_titul_pred_menom,builder.meno,builder.priezvisko,builder.akademicky_titul_za_menom].map(x=>String(x||'').trim()).filter(Boolean).join(' ');
   const no=[builder.supisne_cislo,builder.orientacne_cislo].filter(Boolean).join('/');
   const address=[[builder.ulica,no].filter(Boolean).join(' '),[formatPscPublic(builder.psc),builder.mesto].filter(Boolean).join(' ')].filter(Boolean).join(', ');
-  const blob=await window.ZoznamTitlesDocx.create(data,{name,address});
+  const blob=await window.ZoznamTitlesDocx.create(data,{name,address},JSON.parse(JSON.stringify(makePersonsIndexPublic())));
   const id=normalizeProjectId(model.projekt.id_projektu)||'123456',version=asciiFilePart(model.projekt.verzia_zoznamu||'v1.0','v1.0');
   download(blob,`${id}_Titulky_${version}.docx`);
  }catch(err){console.error('Export titulných strán:',err);alert('Titulky DOCX sa nepodarilo vytvoriť: '+err.message)}
